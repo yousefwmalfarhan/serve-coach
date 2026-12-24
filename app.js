@@ -274,7 +274,7 @@ function onShot(s, shot) {
   const n = s.shots.filter((x) => x.kind !== 'mark').length;
   $('count').textContent = mode === 'serve' ? `${n} ${n === 1 ? 'serve' : 'serves'}` : `${n} ${n === 1 ? 'shot' : 'shots'}`;
   if (mode === 'serve') {
-    $('sub').textContent = shot.score != null ? `Score ${shot.score}. Working on: ${s.coach.focus ? SERVE.find((i) => i.id === s.coach.focus).name.toLowerCase() : 'nothing to fix'}` : shot.quality.ok ? 'Not enough was visible to score this one.' : 'Not counted.';
+    $('sub').textContent = shot.score != null ? `Score ${shot.score}. ${s.coach.focus ? 'Working on: ' + SERVE.find((i) => i.id === s.coach.focus).name.toLowerCase() : 'Nothing to fix.'}` : shot.quality.ok ? 'Not enough was visible to score this one.' : 'Not counted.';
     if (shot.quality.ok) store.set('best.' + hand, s.coach.best);
     keepClip(s, shot);
   } else $('sub').textContent = shot.quality.ok && shot.kind !== 'ground' ? shot.kind[0].toUpperCase() + shot.kind.slice(1) + (shot.sideOn ? '' : ". The phone isn't side-on, so contact is not judged.") : 'Shot not judged.';
