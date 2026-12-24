@@ -19,7 +19,7 @@
 <body>
 <main id="home" class="screen">
   <h1>Serve Coach</h1>
-  <p class="lead">Put your phone on the tripod and your earbuds in. After each serve you hear the one thing to fix.</p>
+  <p class="lead">Put your phone on the tripod and your earbuds in. After each serve you hear the one thing to fix. Afterwards you get the full breakdown: what went wrong, why, and how to fix it.</p>
   <fieldset class="seg"><legend>I hit with my</legend>
     <label><input type="radio" name="hand" value="R" checked><span>Right hand</span></label>
     <label><input type="radio" name="hand" value="L"><span>Left hand</span></label>
@@ -37,7 +37,7 @@
   <details>
     <summary>What it can and can't judge</summary>
     <p>It judges body positions: knees, arms, shoulders, reach, landing and balance. One phone camera cannot reliably see spin, grip, ball speed, or whether the ball was in, so it never comments on those.</p>
-    <p>It also finds contact from your arm, not from the ball, so a practice swing with a toss counts as a serve. Angles are estimates. Trust the trend more than any single number.</p>
+    <p>It also finds contact from your arm, not from the ball, so a practice swing with a toss counts as a serve. The targets are starting points for a club player, and angles are estimates. When it names a cause, it means the two showed up together in your shots, which is strong evidence but not proof. Trust the trend more than any single number.</p>
   </details>
 </main>
 
@@ -57,7 +57,7 @@
   <div id="panel">
     <p id="cue" aria-live="polite"></p>
     <p id="sub"></p>
-    <div class="row"><button id="skip">Skip check</button><button id="mute" aria-pressed="false">Mute</button><button id="end" class="primary">End session</button></div>
+    <div class="row"><button id="skip">Skip check</button><button id="why" hidden>Explain</button><button id="mute" aria-pressed="false">Mute</button><button id="end" class="primary">End session</button></div>
   </div>
 </main>
 

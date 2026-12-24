@@ -1,6 +1,6 @@
 // Keeps the app on the phone so it also works where the court has no signal. App files refresh when online.
-const APP = 'app-v1', BIG = 'tracker-1.5.0';
-const FILES = ['./', 'app.js', 'core.js', 'coach.js', 'style.css', 'manifest.json', 'icon.svg', 'icon-180.png'];
+const APP = 'app-v2', BIG = 'tracker-1.5.0';
+const FILES = ['./', 'app.js', 'core.js', 'coach.js', 'critique.js', 'style.css', 'manifest.json', 'icon.svg', 'icon-180.png'];
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(APP).then((c) => c.addAll(FILES))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== APP && x !== BIG).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

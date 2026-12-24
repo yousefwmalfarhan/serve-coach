@@ -1,5 +1,6 @@
 import { ShotDetector, toFrame } from './core.js';
 import { ServeCoach, RallyCoach, SERVE, summarize, compareToBest } from './coach.js';
+import { critique, breakdown, explain, repeatability, fmt, MOMENTS } from './critique.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -146,7 +147,7 @@ async function begin(file = null) {
   cue(file ? 'Loading' : 'Starting camera');
   $('sub').textContent = 'The first start downloads the body tracker, about 25 MB.';
   $('count').textContent = ''; $('status').textContent = '';
-  $('skip').hidden = !!file;
+  $('skip').hidden = !!file; $('why').hidden = true;
   const v = $('cam');
   S = {
     file, mode, v, phase: file ? 'play' : 'frame', shots: [], model: 'full', frames: 0, fps: 0, fpsAt: performance.now(), goodSince: null, errors: 0, lastHint: 0, armOK: false,
@@ -271,6 +272,7 @@ function onShot(s, shot) {
   say([out.say, out.extra].filter(Boolean).join('. ').replace('..', '.'));
   shot.lag = Math.round((s.file ? s.v.currentTime * 1000 : performance.now()) - shot.t);
   if (out.say) cue(out.say, out.tone);
+  $('why').hidden = false;
   const n = s.shots.filter((x) => x.kind !== 'mark').length;
   $('count').textContent = mode === 'serve' ? `${n} ${n === 1 ? 'serve' : 'serves'}` : `${n} ${n === 1 ? 'shot' : 'shots'}`;
   if (mode === 'serve') {
@@ -282,11 +284,12 @@ function onShot(s, shot) {
 }
 const save = (s) => store.set('session', { mode, hand, at: Date.now(), fixed: s.coach.fixed, best: s.coach.best ?? [], shots: s.shots.slice(-300) });
 
+const pick = ({ m, d, at }) => ({ m, d, at });
 async function keepClip(s, shot) {
   const scored = s.shots.filter((x) => x.score != null), hi = Math.max(...scored.map((x) => x.score)), lo = Math.min(...scored.map((x) => x.score));
   const isBest = shot.score != null && shot.score === hi, isWorst = shot.score != null && scored.length > 1 && shot.score === lo;
   if (s.file) {
-    const c = { blob: s.file, at: shot.t / 1000, score: shot.score };
+    const c = { blob: s.file, at: shot.t / 1000, score: shot.score, shot: pick(shot) };
     if (isBest) { if (scored.length === 2) clips.mem.worst ??= clips.mem.best; clips.mem.best = c; }
     if (isWorst && !isBest) clips.mem.worst = c;
     return;
@@ -296,7 +299,7 @@ async function keepClip(s, shot) {
   const got = await s.rec?.cut(S === s);
   s.cutting = false;
   if (!got || shot.score == null) return;
-  const c = { blob: got.blob, at: (shot.t - got.t0) / 1000, score: shot.score };
+  const c = { blob: got.blob, at: (shot.t - got.t0) / 1000, score: shot.score, shot: pick(shot) };
   if (isBest) { const old = clips.mem.best; await clips.put('best', c); if (scored.length === 2 && old) await clips.put('worst', old); }
   else if (isWorst) await clips.put('worst', c);
 }
@@ -319,11 +322,33 @@ function finish() {
 }
 
 /* ---------- after the session ---------- */
-const fmt = (v, u) => (u === '%' ? Math.min(100, Math.round(v * 100)) + '%' : u === '°' ? Math.round(v) + '°' : u === 's' ? v.toFixed(2) + ' s' : v.toFixed(1));
+const list = (a, tag = 'ul') => `<${tag}>${a.map((x) => `<li>${esc(x)}</li>`).join('')}</${tag}>`;
+function faultHTML(x, i, word) {
+  const why = x.why.length ? list(x.why.map((w) => w.text)) : '<p>Nothing else I measured explains it, so check the list below.</p>';
+  return `<details class="fault" ${i ? '' : 'open'}><summary><span>${esc(x.title)}</span><small>${x.bad} of ${x.seen} ${word}</small></summary>
+    <h4>What I saw</h4>${x.saw.map((t) => `<p>${esc(t)}</p>`).join('')}
+    <h4>Why it happens</h4>${why}
+    <h4>Check yourself, I can't see this</h4>${list(x.check)}
+    <h4>What it costs you</h4><p>${esc(x.cost)}${x.leads.length ? ` In this session it also showed up behind: ${esc(x.leads.map((t) => t[0].toLowerCase() + t.slice(1)).join('; '))}.` : ''}</p>
+    <h4>How to fix it</h4>${list(x.fix, 'ol')}
+    <p><b>How it should feel:</b> ${esc(x.feel)}</p><p><b>It is fixed when:</b> ${esc(x.done)}</p></details>`;
+}
+function shotHTML(mode, s) {
+  const kind = s.kind === 'ground' ? 'shot' : s.kind, name = `${kind[0].toUpperCase() + kind.slice(1)} ${s.n}`;
+  if (!s.quality.ok || !s.items) return `<details class="fault"><summary><span>${name}</span><small>not judged</small></summary><p>${s.quality.ok ? "I couldn't tell if this was a forehand or a backhand." : { frame: 'Part of you left the picture.', slow: 'Tracking was too slow.', lost: 'I lost you.' }[s.quality.why] ?? "I couldn't see you clearly."}</p></details>`;
+  const b = breakdown(mode, s);
+  return `<details class="fault"><summary><span>${name}</span><small>${s.score != null ? 'score ' + s.score + ', ' : ''}${b.bad.length ? b.bad.length + ' to fix' : 'clean'}</small></summary>
+    ${b.first ? `<p><b>Where it broke first:</b> ${esc(b.first.title)}. ${esc(b.first.fix)}</p>` : '<p>Everything I could see was inside the targets.</p>'}
+    ${b.after.length ? `<p><b>What can follow from that:</b> ${esc(b.after.map((x) => x.title).join('; '))}.</p>` : ''}
+    <table><tr><th>Measured</th><th>You</th><th>Target</th></tr>${b.rows.map((r) => `<tr class="${r.bad ? 'bad' : ''}"><td>${esc(r.label)}${r.bad ? ' <b>(fix)</b>' : ''}</td><td>${r.value}</td><td>${r.target}</td></tr>`).join('')}</table>
+    ${b.unseen.length ? `<p class="muted">Not visible on this one: ${esc(b.unseen.join(', ').toLowerCase())}.</p>` : ''}</details>`;
+}
 async function results() {
   const d = store.get('session', null);
   if (!d) return show('home');
-  const r = summarize(d.mode, d.shots, d.fixed, d.best), serve = d.mode === 'serve', what = serve ? 'serves' : 'shots';
+  const r = summarize(d.mode, d.shots, d.fixed, d.best), serve = d.mode === 'serve', what = serve ? 'serves' : 'shots', cr = critique(d.mode, d.shots), first = cr.first;
+  // One part can improve in one way and slip in another. Do not call that improved.
+  r.improved = r.improved.filter((i) => !cr.groups.some((g) => g.found.some((x) => x.worse && x.item === i.id)));
   const H = [];
   H.push(`<button class="text back" data-home>Home</button><h2>${serve ? 'Serve session' : 'Rally session'}</h2>`);
   H.push(`<div class="facts"><div><b>${r.total}</b>${what}</div>${r.average != null ? `<div><b>${r.average}</b>average score</div>` : ''}${r.consistency ? `<div><b>${r.consistency.value}</b>consistency</div>` : ''}</div>`);
@@ -331,16 +356,23 @@ async function results() {
   if (serve && r.total && !r.consistency) H.push('<p class="muted">Consistency needs at least 4 clearly seen serves.</p>');
   if (!r.judged) H.push('<section><p>There is nothing honest to say about technique from this session. Fix the phone position and try again.</p></section>');
   else {
-    H.push(`<section><h3>Top mistake</h3>${r.top ? `<p class="big">${r.top.name}</p><p>Right on ${Math.round(r.top.good * r.top.seen)} of ${r.top.seen} ${what}.</p>` : '<p>No repeated mistake this time.</p>'}</section>`);
+    H.push(`<section><h3>Fix this first</h3>${first ? `<p class="big">${esc(first.title)}</p><p>${first.bad} of ${first.seen} ${first.kind}s.${first.leads.length ? ` It also showed up behind ${first.leads.length === 1 ? 'one other mistake' : first.leads.length + ' other mistakes'}, so fixing it should help there too.` : ''}</p>` : '<p>No repeated mistake this time.</p>'}</section>`);
+    for (const g of cr.groups) {
+      H.push(`<section><h3>${serve ? 'Your mistakes, explained' : g.name + ': mistakes, explained'}</h3>${g.found.length ? `<p class="muted">Most important first. Tap to open.</p>${g.found.map((x, i) => faultHTML(x, i, g.kind + 's')).join('')}` : '<p>Nothing repeated often enough to call a habit.</p>'}
+        ${g.good.length ? `<h4>Already right, leave it alone</h4><p>${g.good.map((x) => `${esc(x.label)} (${x.avg})`).join(', ')}.</p>` : ''}${g.rare.length ? `<p class="muted">Seen too rarely to judge: ${esc(g.rare.join(', ').toLowerCase())}.</p>` : ''}</section>`);
+    }
     H.push(`<section><h3>What improved</h3><p>${r.improved.length ? r.improved.map((i) => esc(i.name) + (i.first != null ? `: ${Math.round(i.first * 100)}% right in the first half, ${Math.round(i.second * 100)}% in the second` : ': fixed during the session')).join('<br>') : r.fixed.length && !serve ? r.fixed.map(esc).join('<br>') : r.judged < 6 ? 'Too few to tell. Hit at least 6 next time.' : 'No clear change yet. That is normal for one basket.'}</p></section>`);
-    H.push(`<section><h3>How often each part was right</h3>${r.rows.map((x) => `<div class="bar ${r.top?.id === x.id ? 'top' : ''}" style="--v:${Math.round((x.good ?? 0) * 100)}%"><span>${x.name}</span><i></i><span>${x.good == null ? 'unseen' : Math.round(x.good * 100) + '%'}</span></div>`).join('')}${r.consistency ? `<p class="muted">What changes most from serve to serve: ${r.consistency.varies.toLowerCase()}.</p>` : ''}${r.unseen.length ? `<p class="muted">Often not visible, so not judged: ${r.unseen.join(', ').toLowerCase()}.</p>` : ''}</section>`);
+    H.push(`<section><h3>How often each part was right</h3>${r.rows.map((x) => `<div class="bar ${first?.item === x.id ? 'top' : ''}" style="--v:${Math.round((x.good ?? 0) * 100)}%"><span>${x.name}</span><i></i><span>${x.good == null ? 'unseen' : Math.round(x.good * 100) + '%'}</span></div>`).join('')}${r.unseen.length ? `<p class="muted">Often not visible, so not judged: ${r.unseen.join(', ').toLowerCase()}.</p>` : ''}</section>`);
     if (serve) {
       H.push('<section id="clips"><h3>Slow motion</h3></section>');
+      if (r.consistency) H.push(`<section><h3>How repeatable each part is</h3><p>Least repeatable first. A part that changes every time is hard to trust in a match.</p><table><tr><th></th><th>From</th><th>To</th><th>Out of 100</th></tr>${repeatability(r.consistency.parts, d.shots.filter((x) => x.quality.ok).slice(-12)).map((x) => `<tr><td>${esc(x.label)}</td><td>${x.from}</td><td>${x.to}</td><td>${x.score}</td></tr>`).join('')}</table></section>`);
       const last = [...d.shots].reverse().find((x) => x.quality.ok), c = last ? compareToBest(last, d.best) : [];
       if (c.length && d.best.length > 1) H.push(`<section><h3>Last serve against your own best</h3><table><tr><th></th><th>Last</th><th>Your best</th></tr>${c.map((x) => `<tr><td>${x.label}</td><td>${fmt(x.now, x.unit)}</td><td>${fmt(x.best, x.unit)}</td></tr>`).join('')}</table><p class="muted">Your best is the average of your top three serves on this phone.</p></section>`);
     }
-    if (r.drill) H.push(`<section><h3>One drill</h3><p class="big">${r.drill[0]}</p><p>${r.drill[1]}</p></section>`);
-    if (r.tips.length) H.push(`<section><h3>For your match</h3><ol>${r.tips.map((t) => `<li>${t}</li>`).join('')}</ol></section>`);
+    H.push(`<section><h3>${serve ? 'Serve by serve' : 'Shot by shot'}</h3><p class="muted">Every measurement, and where each one went wrong first.</p>${cr.shots.map((x) => shotHTML(d.mode, x)).join('')}</section>`);
+    const drill = first?.drill, tips = [...new Set([first?.tip, ...r.tips].filter(Boolean))].slice(0, 3);
+    if (drill) H.push(`<section><h3>One drill</h3><p class="big">${drill[0]}</p><p>${drill[1]}</p></section>`);
+    if (tips.length) H.push(`<section><h3>For your match</h3><ol>${tips.map((t) => `<li>${t}</li>`).join('')}</ol></section>`);
   }
   H.push('<button class="primary" data-home>Done</button>');
   $('summary').innerHTML = H.join('');
@@ -358,7 +390,7 @@ async function addClips(d) {
     if (!c) continue;
     n++;
     const el = document.createElement('div');
-    el.innerHTML = `<p>${title}, score ${c.score}</p><div class="clip"><video playsinline muted></video><canvas></canvas></div><p class="row"><button>Play in slow motion</button></p>`;
+    el.innerHTML = `<p>${title}, score ${c.score}</p><div class="clip"><video playsinline muted></video><canvas></canvas></div><p class="row"><button class="play">Play in slow motion</button></p>${c.shot?.at ? `<p class="moments">${Object.entries(MOMENTS).filter(([m]) => c.shot.at[m] != null).map(([m, [t]]) => `<button data-m="${m}">${t}</button>`).join('')}</p><div class="read" aria-live="polite"></div>` : ''}`;
     box.append(el);
     player(el, c);
   }
@@ -366,7 +398,7 @@ async function addClips(d) {
 }
 let playing = null;
 function player(el, c) {
-  const v = el.querySelector('video'), cv = el.querySelector('canvas'), b = el.querySelector('button'), x = cv.getContext('2d');
+  const v = el.querySelector('video'), cv = el.querySelector('canvas'), b = el.querySelector('.play'), x = cv.getContext('2d');
   const a = Math.max(0, c.at - 1.9), z = c.at + 0.85;
   v.src = URL.createObjectURL(c.blob);
   let tr = null;
@@ -387,6 +419,16 @@ function player(el, c) {
   v.onloadeddata = () => { v.currentTime = Math.max(a, c.at - 0.05); };
   v.addEventListener('seeked', async () => { tr ??= await tracker('full').catch(() => null); if (v.paused) paint(); }, { once: true });
   v.onended = () => { if (playing === halt) { v.currentTime = a; v.play().then(run); } };
+  // Stop on a key moment and read out what was measured there.
+  for (const mb of el.querySelectorAll('[data-m]')) mb.onclick = async () => {
+    halt();
+    el.querySelectorAll('[data-m]').forEach((q) => q.setAttribute('aria-pressed', q === mb));
+    const rows = breakdown('serve', c.shot).rows.filter((r) => MOMENTS[mb.dataset.m][1].includes(r.key));
+    el.querySelector('.read').innerHTML = rows.length ? `<table>${rows.map((r) => `<tr class="${r.bad ? 'bad' : ''}"><td>${esc(r.label)}${r.bad ? ' <b>(fix)</b>' : ''}</td><td>${r.value}</td><td>${r.target}</td></tr>`).join('')}</table>${rows.filter((r) => r.bad).map((r) => `<p>${esc(r.title)}. ${esc(r.fix)}</p>`).join('')}` : '<p>Nothing could be measured here.</p>';
+    tr ??= await tracker('full').catch(() => null);
+    v.addEventListener('seeked', () => v.paused && paint(), { once: true });
+    v.currentTime = Math.max(0, c.at + c.shot.at[mb.dataset.m] / 1000);
+  };
   b.onclick = async () => {
     if (playing === halt) return halt();
     playing?.();
@@ -412,6 +454,7 @@ for (const f of document.querySelectorAll('[data-file]')) f.onchange = () => { c
 $('start').onclick = () => { clips.clear(); begin(); };
 $('skip').onclick = () => S?.tr && S.phase === 'frame' && ready(S);
 $('end').onclick = finish;
+$('why').onclick = () => { const x = S && [...S.shots].reverse().find((q) => q.kind !== 'mark'); if (x) say(explain(mode, x)); };
 $('mute').onclick = () => { muted = !muted; $('mute').setAttribute('aria-pressed', muted); $('mute').textContent = muted ? 'Unmute' : 'Mute'; if (muted) hush(); };
 $('last').onclick = () => { const d = store.get('session', null); if (d) { hand = d.hand; results(); } };
 // Coming back from another app or a call: Safari stops the camera, so open it again.

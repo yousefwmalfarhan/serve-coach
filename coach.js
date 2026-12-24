@@ -13,8 +13,8 @@ export const SERVE = [
   { id: 'knee', name: 'Knee bend', good: 'Good knee bend', fixed: 'Knee bend fixed', checks: [
     S('knee', 172, 138, 115, ['Bend your knees more', 'Sit deeper before you go up', 'More knee bend'], 'Knee angle', '°')] },
   { id: 'toss', name: 'Tossing arm', good: 'Good tossing arm', fixed: 'Tossing arm fixed', checks: [
-    S('tossUp', 0.3, 0.8, 1, ['Tossing arm all the way up', 'Reach your tossing hand to the sky'], 'Arm raised', '%'),
-    S('tossDrop', 1.2, 0.65, 0.35, ['Keep your tossing arm up longer', 'Leave the tossing hand up'], 'Drops before contact', 's')] },
+    S('tossUp', 0.3, 0.8, 1, ['Tossing arm all the way up', 'Reach your tossing hand to the sky'], 'Tossing arm raised', '%'),
+    S('tossDrop', 1.2, 0.65, 0.35, ['Keep your tossing arm up longer', 'Leave the tossing hand up'], 'Tossing arm drops before contact', 's')] },
   { id: 'trophy', name: 'Trophy position', good: 'Good trophy position', fixed: 'Trophy position fixed', checks: [
     S('elbow', 40, 75, 95, ['Hitting elbow up to shoulder height', 'Lift your hitting elbow'], 'Elbow lift', '°'),
     S('tilt', -10, 12, 28, ['Tilt your shoulders, front one higher', 'Front shoulder up, back shoulder down'], 'Shoulder tilt', '°')] },
@@ -34,7 +34,7 @@ export const GROUND = [
   { id: 'lean', name: 'balance', checks: [S('lean', 50, 25, 8, ['Stay balanced through the shot'], 'Lean', '°')] },
 ];
 
-const passes = (c, v) => (c.zero < c.full ? v >= c.pass : v <= c.pass);
+export const passes = (c, v) => (c.zero < c.full ? v >= c.pass : v <= c.pass);
 const points = (c, v) => clamp((v - c.zero) / (c.full - c.zero));
 
 /** Judge one item. "unknown" when the camera did not see enough: never guess. */
@@ -65,7 +65,7 @@ export function consistency(shots) {
   }
   if (!parts.length) return null;
   const worst = parts.reduce((a, b) => (b.v < a.v ? b : a)).key;
-  return { value: Math.round(mean(parts.map((p) => p.v))), varies: SERVE.find((i) => i.checks.some((c) => c.key === worst)).name };
+  return { value: Math.round(mean(parts.map((p) => p.v))), parts, varies: SERVE.find((i) => i.checks.some((c) => c.key === worst)).name };
 }
 
 const POOR = {
@@ -198,6 +198,8 @@ const HELP = {
   lean: { drill: ['Quiet head', 'Hit 10 easy balls and keep your chest upright and your head still until the ball crosses the net.'], tip: 'Stay tall and balanced' },
 };
 const HELP_G = { ...HELP, knee: { drill: ['Low and load', 'Shadow 10 strokes with your knees bent from the split step until contact. Then hit 10 easy balls the same way.'], tip: 'Stay low to the ball' } };
+
+export const helpFor = (mode, id) => (mode === 'serve' ? HELP : HELP_G)[id];
 
 export function summarize(mode, shots, fixed = [], best = []) {
   const items = mode === 'serve' ? SERVE : GROUND, help = mode === 'serve' ? HELP : HELP_G;

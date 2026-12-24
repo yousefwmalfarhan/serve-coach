@@ -129,7 +129,8 @@ export function analyzeServe(buf, tc, { hand, T }) {
   const h = J[hand], o = J[hand === 'R' ? 'L' : 'R'];
   const all = buf.filter((q) => q.k);
   const q = quality(buf, tc - 1300, tc + 500, [h.sh, h.wr, h.hip, h.kn, h.an, o.sh, o.wr, o.hip, o.an]);
-  const shot = { kind: 'serve', t: tc, quality: q, m: {} };
+  // m = the scored measurements. d = extra detail that explains them. at = key moments, in ms from contact.
+  const shot = { kind: 'serve', t: tc, quality: q, m: {}, d: {}, at: { contact: 0 } };
   if (!q.ok) return shot;
   const win = (a, b) => all.filter((f) => f.t >= tc + a && f.t <= tc + b);
   const m = shot.m;
@@ -188,14 +189,54 @@ export function analyzeServe(buf, tc, { hand, T }) {
   }
   const down = win(0, 760).filter((f) => f.k[h.wr].v >= VIS);
   if (down.length > 3) m.through = Math.max(...down.map((f) => (f.k[h.wr].y - f.k[h.sh].y) / T));
+  serveDetail(shot, { all, win, near, tossT, tossSeen: tw.length >= 6, h, o, T, tc, armO });
   return shot;
+}
+
+/** The why behind the scored numbers: timing, legs, shoulders and head around contact.
+ *  Tried and left out because one camera cannot read them reliably: elbow fold in the racquet drop, knee angle at contact. */
+function serveDetail(shot, { all, win, near, tossT, tossSeen, h, o, T, tc, armO }) {
+  const { d, at } = shot, r = (f) => Math.round(f - tc);
+  const legFull = [h, o].map((s) => pct(all.filter((f) => f.t < tc - 150 && seen(f.k[s.hip], f.k[s.an])).map((f) => dist(f.k[s.hip], f.k[s.an])), 0.85));
+  const bend = (f) => [h, o].map((s, i) => (legFull[i] && seen(f.k[s.hip], f.k[s.an]) ? dist(f.k[s.hip], f.k[s.an]) / legFull[i] : null));
+  const legs = all.map((f) => ({ t: f.t, b: bend(f) })).filter((x) => x.b[0] != null && x.b[1] != null).map((x) => ({ t: x.t, v: (x.b[0] + x.b[1]) / 2 }));
+  const sm = med3(legs.map((x) => x.v));
+  let low = null;
+  legs.forEach((x, i) => { if (x.t >= Math.min(tossT, tc - 500) - 250 && x.t <= tc - 80 && (low == null || sm[i] < sm[low])) low = i; });
+  if (low != null) { at.bend = r(legs[low].t); d.loadAt = -at.bend / 1000; }
+
+  if (tossSeen) {
+    at.toss = r(tossT);
+    d.tossAt = -at.toss / 1000;
+    const st = all.filter((f) => Math.abs(f.t - tossT) <= 120 && seen(f.k[o.sh], f.k[o.el], f.k[o.wr]));
+    if (st.length > 1) d.tossElbow = pct(st.map((f) => angle(f.k[o.sh], f.k[o.el], f.k[o.wr])), 0.5);
+    let i = all.findIndex((f) => f.t >= tossT);
+    while (i > 0 && all[i].t > tossT - 1600 && (all[i].k[o.sh].y - all[i].k[o.wr].y) / armO > -0.5) i--;
+    if (i > 0) d.tempo = (tc - all[i].t) / 1000;
+  }
+  const stand = win(-3000, -1300);
+  const hipUp = near.filter((f) => seen(f.hip));
+  if (stand.length > 4 && hipUp.length) d.rise = (pct(stand.map((f) => f.hip.y), 0.5) - Math.min(...win(-60, 200).map((f) => f.hip.y))) / T;
+  const c = win(-70, 70).filter((f) => seen(f.sh, f.hip));
+  if (c.length > 1) {
+    d.leanHit = mean(c.map((f) => Math.abs(deg(Math.atan2(f.sh.x - f.hip.x, f.hip.y - f.sh.y)))));
+    const w = c.filter((f) => Math.abs(f.k[o.sh].x - f.k[h.sh].x) > 0.25 * T);
+    if (w.length > 1) d.over = mean(w.map((f) => deg(Math.atan2(f.k[o.sh].y - f.k[h.sh].y, Math.abs(f.k[o.sh].x - f.k[h.sh].x)))));
+    const head = (a) => (a.length > 1 ? mean(a.map((f) => (f.sh.y - f.k[0].y) / T)) : null);
+    const before = head(win(-600, -250).filter((f) => seen(f.k[0], f.sh))), hit = head(c.filter((f) => seen(f.k[0])));
+    if (before != null && hit != null) d.headDrop = before - hit;
+  }
+  const body = stand.filter((f) => seen(f.k[27], f.k[28]));
+  if (body.length > 4) d.stance = pct(body.map((f) => Math.abs(f.k[27].x - f.k[28].x)), 0.5) / T;
+  at.trophy = Math.min(-350, Math.max(at.toss ?? -600, -650));
+  at.finish = 500;
 }
 
 export function analyzeGround(buf, tc, { hand, T, net }) {
   const h = J[hand], o = J[hand === 'R' ? 'L' : 'R'];
   const q = quality(buf, tc - 600, tc + 400, [h.sh, h.wr, h.hip, h.an, o.sh, o.hip, o.an]);
   const all = buf.filter((f) => f.k), win = (a, b) => all.filter((f) => f.t >= tc + a && f.t <= tc + b);
-  const shot = { kind: 'ground', t: tc, quality: q, m: {} }, m = shot.m;
+  const shot = { kind: 'ground', t: tc, quality: q, m: {}, d: {}, at: { contact: 0, finish: 350 } }, m = shot.m, d = shot.d;
   const prep = win(-700, -120), hit = win(-60, 60), end = win(100, 450);
   if (!q.ok || prep.length < 3 || !hit.length || end.length < 2) { shot.quality = { ...q, ok: false, why: q.why ?? 'lost' }; return shot; }
   // Forehand: the free shoulder points at the net in the backswing. Backhand: the hitting shoulder does.
@@ -212,5 +253,14 @@ export function analyzeGround(buf, tc, { hand, T, net }) {
   if (shot.sideOn) m.front = mean(hit.map((f) => (f.k[h.wr].x - f.hip.x) * net)) / T;
   m.follow = Math.max(...end.map((f) => (f.k[h.sh].y - f.k[h.wr].y) / T));
   m.lean = mean(end.map((f) => Math.abs(deg(Math.atan2(f.sh.x - f.hip.x, f.hip.y - f.sh.y)))));
+  // Contact this far behind the hip means the view was misread, not that the shot was late.
+  if (m.front < -0.4) delete m.front;
+  // Detail that explains the scored numbers. Arm bend at contact was tried and left out: one camera cannot read it.
+  d.height = mean(hit.map((f) => (f.hip.y - f.k[h.wr].y) / T)); // 0 = hip height, 1 = shoulder height
+  const load = win(-700, 50), hips = med3(load.map((f) => f.hip.y));
+  const low = Math.max(...hips);
+  shot.at.bend = Math.round(load[hips.indexOf(low)].t - tc);
+  d.upEarly = (low - mean(hit.map((f) => f.hip.y))) / T; // how far the hips have already risen at contact
+  d.base = pct(win(-250, 100).map((f) => dist(f.k[o.an], f.k[h.an])), 0.5) / T;
   return shot;
 }
